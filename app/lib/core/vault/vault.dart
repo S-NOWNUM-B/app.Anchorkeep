@@ -34,12 +34,17 @@ Future<VaultSession> createVault(String password, {KdfParams? kdf}) async {
   final vaultId = randomBytes(16);
   final vaultKey = SecretKey(randomBytes(32));
   final kek = await deriveKek(password, params);
-  final header = VaultHeader(
-    vaultId: vaultId,
-    revision: 0,
-    kdf: params,
-    wrappedKey: await wrapVaultKey(kek, vaultKey, vaultId),
-  );
+  final VaultHeader header;
+  try {
+    header = VaultHeader(
+      vaultId: vaultId,
+      revision: 0,
+      kdf: params,
+      wrappedKey: await wrapVaultKey(kek, vaultKey, vaultId),
+    );
+  } finally {
+    kek.destroy();
+  }
   return VaultSession(header, vaultKey, {
     'entries': <Object?>[],
     'settings': {'autoLockMinutes': 5},
