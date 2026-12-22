@@ -29,6 +29,15 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "anchorkeep/clipboard")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "scheduleWipe") {
+                    ClipboardWipeReceiver.schedule(applicationContext, (call.arguments as Number?)?.toLong())
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
         nfcChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "anchorkeep/nearby_nfc")
         nfcChannel?.setMethodCallHandler { call, result ->
             when (call.method) {

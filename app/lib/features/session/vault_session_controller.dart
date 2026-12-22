@@ -60,11 +60,14 @@ class VaultSessionController extends Notifier<VaultSession?> {
     _current = session;
   }
 
-  void lock() {
+  /// [keepClipboard] — при сворачивании: человек скопировал пароль и ушёл
+  /// вставлять его в другое приложение, буфер очистит таймер [vaultClipboard].
+  void lock({bool keepClipboard = false}) {
     final session = _current;
     state = null;
     _current = null;
     session?.close();
+    if (keepClipboard) return;
     unawaited(vaultClipboard.clear().catchError((Object _) {}));
   }
 
