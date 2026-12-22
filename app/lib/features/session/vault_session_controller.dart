@@ -6,6 +6,7 @@ import 'package:anchorkeep/core/security/auto_lock.dart';
 import 'package:anchorkeep/core/security/clipboard_guard.dart';
 import 'package:anchorkeep/core/solana/devnet_wallet.dart';
 import 'package:anchorkeep/core/solana/solana_config.dart';
+import 'package:anchorkeep/core/solana/vault_registry.dart';
 import 'package:anchorkeep/core/vault/atomic_write.dart';
 import 'package:anchorkeep/core/vault/vault.dart';
 import 'package:flutter/widgets.dart';
@@ -30,6 +31,15 @@ final vaultClipboard = ClipboardGuard(const SystemClipboard());
 
 final devnetWalletProvider = Provider<DevnetWallet>(
   (_) => DevnetWallet.fromClient(
+    SolanaClient(
+      rpcUrl: SolanaConfig.rpcUrl,
+      websocketUrl: SolanaConfig.websocketUrl,
+    ),
+  ),
+);
+
+final vaultRegistryProvider = Provider<VaultRegistry>(
+  (_) => VaultRegistry(
     SolanaClient(
       rpcUrl: SolanaConfig.rpcUrl,
       websocketUrl: SolanaConfig.websocketUrl,

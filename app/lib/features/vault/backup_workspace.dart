@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:anchorkeep/app/l10n.dart';
 import 'package:anchorkeep/app/theme.dart';
 import 'package:anchorkeep/core/solana/backup_verification.dart';
-import 'package:anchorkeep/core/solana/solana_config.dart';
 import 'package:anchorkeep/core/solana/vault_keypair.dart';
 import 'package:anchorkeep/core/solana/vault_registry.dart';
 import 'package:anchorkeep/core/vault/backup.dart';
@@ -13,6 +12,7 @@ import 'package:anchorkeep/core/vault/backup_import_picker.dart';
 import 'package:anchorkeep/core/vault/backup_picker.dart';
 import 'package:anchorkeep/core/vault/vault_file.dart';
 import 'package:anchorkeep/features/session/vault_session_controller.dart';
+import 'package:anchorkeep/features/vault/close_record_action.dart';
 import 'package:anchorkeep/shared/backup_illustration.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
@@ -20,7 +20,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
-import 'package:solana/solana.dart';
 
 enum _BackupPage { overview, export, restore, anchor, verify }
 
@@ -365,12 +364,7 @@ class _BackupChainViewState extends ConsumerState<BackupChainView> {
   String? _signature;
   bool _busy = false;
 
-  VaultRegistry _registry() => VaultRegistry(
-    SolanaClient(
-      rpcUrl: SolanaConfig.rpcUrl,
-      websocketUrl: SolanaConfig.websocketUrl,
-    ),
-  );
+  VaultRegistry _registry() => ref.read(vaultRegistryProvider);
 
   Future<void> _anchor() async {
     final session = ref.read(vaultSessionProvider);
@@ -887,6 +881,19 @@ class _BackupChainViewState extends ConsumerState<BackupChainView> {
                 ? () => _verify()
                 : () => _verify(pick: true),
           ),
+          if (anchor) ...[
+            const SizedBox(height: 8),
+            CloseRecordAction(
+              enabled: !_busy,
+              onBusy: (busy) => setState(() => _busy = busy),
+              onClosed: () => setState(() {
+                _stage = _ChainStage.ready;
+                _status = null;
+                _message = null;
+                _signature = null;
+              }),
+            ),
+          ],
           if (!anchor) ...[
             const SizedBox(height: 8),
             BackupAction(
