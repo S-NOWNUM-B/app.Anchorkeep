@@ -23,3 +23,4 @@ ADR — короткий документ об одном архитектурн
 | [0006](0006-onchain-version-is-revision.md) | On-chain `version` = `revision` файла | AK-14, AK-43 | Proposed |
 | [0007](0007-change-password-rotates-vault-key.md) | Смена пароля заменяет ключ сейфа | AK-53 | Accepted |
 | [0008](0008-nearby-nfc-experimental.md) | Передача заметок Nearby/NFC — экспериментально, вне MVP; имя продукта Anchorkeep | MAIN-71, MAIN-70 | Accepted |
+| [0009](0009-close-vault-and-version-limit.md) | Закрытие записи сейфа и предел версии | — | Proposed |

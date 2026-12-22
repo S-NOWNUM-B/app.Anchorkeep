@@ -13,6 +13,8 @@ pub mod vault_registry {
         hash: [u8; HASH_LEN],
         version: u64,
     ) -> Result<()> {
+        require!(version <= MAX_VERSION, ErrorCode::VersionTooLarge);
+
         let record = &mut ctx.accounts.record;
         record.owner = ctx.accounts.owner.key();
         record.vault_id = vault_id;
@@ -32,10 +34,17 @@ pub mod vault_registry {
     ) -> Result<()> {
         let record = &mut ctx.accounts.record;
         require!(new_version > record.version, ErrorCode::VersionMismatch);
+        require!(new_version <= MAX_VERSION, ErrorCode::VersionTooLarge);
 
         record.version = new_version;
         record.hash = new_hash;
         record.updated_at = Clock::get()?.unix_timestamp;
+        Ok(())
+    }
+
+    /// Удаляет запись и возвращает владельцу SOL за её хранение. После этого
+    /// сейф не заверен, и `initialize_vault` примет любую версию (ADR 0009).
+    pub fn close_vault(_ctx: Context<CloseVault>) -> Result<()> {
         Ok(())
     }
 }
@@ -70,11 +79,30 @@ pub struct CommitVersion<'info> {
     pub owner: Signer<'info>,
 }
 
+#[derive(Accounts)]
+pub struct CloseVault<'info> {
+    #[account(
+        mut,
+        close = owner,
+        seeds = [VAULT_SEED, record.owner.as_ref(), record.vault_id.as_ref()],
+        bump = record.bump,
+        has_one = owner @ ErrorCode::Unauthorized
+    )]
+    pub record: Account<'info, VaultRecord>,
+    #[account(mut)]
+    pub owner: Signer<'info>,
+}
+
 pub mod constants {
     use super::*;
 
     #[constant]
     pub const VAULT_SEED: &[u8] = b"vault";
+
+    /// Верхняя граница `revision` в формате `.akv` (`vault_file.dart`): файла
+    /// с большей версией не бывает, а запись с ней нельзя было бы обновить
+    #[constant]
+    pub const MAX_VERSION: u64 = 1u64 << 53;
 
     // usize не экспортируется в IDL через #[constant], поэтому без атрибута
 
@@ -90,10 +118,12 @@ pub mod error {
 
     #[error_code]
     pub enum ErrorCode {
-        #[msg("Only the vault owner can commit a new version")]
+        #[msg("Only the vault owner can change or close the record")]
         Unauthorized,
         #[msg("New version must be greater than the anchored one")]
         VersionMismatch,
+        #[msg("Version exceeds the maximum revision of a vault file")]
+        VersionTooLarge,
     }
 }
 
