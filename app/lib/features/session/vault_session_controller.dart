@@ -2,11 +2,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:anchorkeep/core/vault/atomic_write.dart';
+import 'package:anchorkeep/core/security/auto_lock.dart';
 import 'package:anchorkeep/core/security/clipboard_guard.dart';
 import 'package:anchorkeep/core/solana/devnet_wallet.dart';
 import 'package:anchorkeep/core/solana/solana_config.dart';
+import 'package:anchorkeep/core/vault/atomic_write.dart';
 import 'package:anchorkeep/core/vault/vault.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -38,16 +40,28 @@ final devnetWalletProvider = Provider<DevnetWallet>(
 class VaultSessionController extends Notifier<VaultSession?> {
   VaultSession? _current;
 
+  /// Растёт при каждом сворачивании и блокировке. Пока считается Argon2,
+  /// AutoLockScope ещё не на экране, и сворачивание ловим здесь.
+  int _lockEpoch = 0;
+
   @override
   VaultSession? build() {
+    final lifecycle = AppLifecycleListener(
+      onHide: () => _lockEpoch++,
+      onPause: () => _lockEpoch++,
+    );
     ref.onDispose(() {
+      lifecycle.dispose();
       _current?.close();
       unawaited(vaultClipboard.clear().catchError((Object _) {}));
     });
     return null;
   }
 
+  /// Если приложение свернули до конца операции, файл создан, но сейф
+  /// остаётся закрытым: пароль спросит экран входа.
   Future<void> create(String password) async {
+    final epoch = _lockEpoch;
     final path = await ref.read(vaultPathProvider.future);
     if (await File(path).exists()) {
       throw StateError('vault already exists');
@@ -55,8 +69,7 @@ class VaultSessionController extends Notifier<VaultSession?> {
     final session = await createVault(password);
     try {
       await writeFileAtomic(path, await saveVault(session));
-      state = session;
-      _current = session;
+      _open(session, epoch);
       ref.invalidate(hasVaultProvider);
     } catch (_) {
       session.close();
@@ -64,17 +77,38 @@ class VaultSessionController extends Notifier<VaultSession?> {
     }
   }
 
+  /// Как и [create], не открывает сейф, если приложение успели свернуть.
   Future<void> unlock(String password) async {
+    final epoch = _lockEpoch;
     final path = await ref.read(vaultPathProvider.future);
     final session = await unlockVault(await File(path).readAsBytes(), password);
+    _open(session, epoch);
+  }
+
+  void _open(VaultSession session, int epoch) {
+    if (epoch != _lockEpoch || _inBackground) {
+      session.close();
+      return;
+    }
     _current?.close();
     state = session;
     _current = session;
   }
 
+  bool get _inBackground {
+    if (AutoLockPause.isActive) return false;
+    return switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden ||
+      AppLifecycleState.paused ||
+      AppLifecycleState.detached => true,
+      _ => false,
+    };
+  }
+
   /// [keepClipboard] — при сворачивании: человек скопировал пароль и ушёл
   /// вставлять его в другое приложение, буфер очистит таймер [vaultClipboard].
   void lock({bool keepClipboard = false}) {
+    _lockEpoch++;
     final session = _current;
     state = null;
     _current = null;
@@ -84,10 +118,14 @@ class VaultSessionController extends Notifier<VaultSession?> {
   }
 
   void useRestoredSession(VaultSession session) {
-    _current?.close();
     unawaited(vaultClipboard.clear().catchError((Object _) {}));
-    state = session;
-    _current = session;
+    if (_inBackground) {
+      // Файл на диске уже восстановлен: прежняя сессия ему не соответствует
+      _current?.close();
+      _current = null;
+      state = null;
+    }
+    _open(session, _lockEpoch);
     ref.invalidate(hasVaultProvider);
   }
 }

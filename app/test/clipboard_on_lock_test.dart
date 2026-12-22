@@ -62,6 +62,7 @@ void main() {
 
       await tester.pump(const Duration(seconds: 30));
       expect(clipboard, '');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     },
   );
