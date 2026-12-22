@@ -17,11 +17,17 @@ class VaultSession {
   SecretKey vaultKey;
   final Map<String, Object?> payload;
 
+  bool _closed = false;
+
+  /// Сейф заблокирован: payload уже пуст, сохранять его нельзя.
+  bool get isClosed => _closed;
+
   /// Блокировка: стираем payload и уничтожаем ключ сейфа. После этого
   /// сессия непригодна — для работы нужен новый `unlockVault`. Повторный
   /// вызов безопасен. Dart не гарантирует обнуление всей памяти, но
   /// минимизируем время жизни секретов.
   void close() {
+    _closed = true;
     payload.clear();
     vaultKey.destroy();
   }
