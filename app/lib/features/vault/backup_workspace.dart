@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:anchorkeep/app/l10n.dart';
 import 'package:anchorkeep/app/theme.dart';
@@ -17,6 +16,7 @@ import 'package:anchorkeep/features/session/vault_session_controller.dart';
 import 'package:anchorkeep/shared/backup_illustration.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
@@ -362,6 +362,7 @@ class _BackupChainViewState extends ConsumerState<BackupChainView> {
   int? _selectedRevision;
   int? _anchoredRevision;
   String? _message;
+  String? _signature;
   bool _busy = false;
 
   VaultRegistry _registry() => VaultRegistry(
@@ -431,6 +432,7 @@ class _BackupChainViewState extends ConsumerState<BackupChainView> {
         setState(() {
           _status = status;
           _stage = _ChainStage.finished;
+          _signature = signature;
           _message = tr(
             context,
             status == AnchorStatus.offline
@@ -824,6 +826,10 @@ class _BackupChainViewState extends ConsumerState<BackupChainView> {
                 ),
               ),
             ),
+            if (_signature case final signature?) ...[
+              const SizedBox(height: 12),
+              CopyTransactionLink(signature: signature),
+            ],
           ],
           const SizedBox(height: 14),
           BackupAction(
@@ -1346,6 +1352,45 @@ class BackupFileTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Копирует ссылку на транзакцию в Solana Explorer. Подпись публичная,
+/// автоочистка буфера ей не нужна.
+class CopyTransactionLink extends StatefulWidget {
+  const CopyTransactionLink({required this.signature, super.key});
+
+  final String signature;
+
+  @override
+  State<CopyTransactionLink> createState() => _CopyTransactionLinkState();
+}
+
+class _CopyTransactionLinkState extends State<CopyTransactionLink> {
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(
+      ClipboardData(
+        text:
+            'https://explorer.solana.com/tx/${widget.signature}?cluster=devnet',
+      ),
+    );
+    if (mounted) setState(() => _copied = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => BackupAction(
+    label: _copied
+        ? tr(context, 'Ссылка скопирована', 'Link copied')
+        : tr(
+            context,
+            'Скопировать ссылку на транзакцию',
+            'Copy transaction link',
+          ),
+    icon: _copied ? LucideIcons.check : LucideIcons.copy,
+    outlined: true,
+    onPressed: _copy,
+  );
 }
 
 class BackupAction extends StatelessWidget {
