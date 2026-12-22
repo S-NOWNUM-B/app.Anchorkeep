@@ -75,7 +75,12 @@ void main() {
         },
       );
       final address = await openDevnet(tester, lamports: 0);
-      expect(find.text(address), findsOneWidget);
+      final half = address.length ~/ 2;
+      expect(
+        find.text('${address.substring(0, half)}\n${address.substring(half)}'),
+        findsOneWidget,
+        reason: 'две ровные строки, а не хвост из пары букв',
+      );
       expect(find.textContaining('faucet.solana.com'), findsOneWidget);
       await tester.ensureVisible(find.text('Copy address'));
       await tester.tap(find.text('Copy address'));

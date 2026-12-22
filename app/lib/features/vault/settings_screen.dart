@@ -563,7 +563,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             (tr(context, 'Сеть', 'Network'), 'Devnet'),
             (
               tr(context, 'Адрес', 'Address'),
-              configured ? owner : tr(context, 'Не настроен', 'Not configured'),
+              configured
+                  ? _twoLines(owner)
+                  : tr(context, 'Не настроен', 'Not configured'),
             ),
             (
               tr(context, 'Баланс', 'Balance'),
@@ -643,6 +645,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
     );
+  }
+
+  /// Адрес длиннее строки: делим пополам, иначе на второй строке остаётся
+  /// хвост из нескольких букв.
+  String _twoLines(String address) {
+    final half = address.length ~/ 2;
+    return '${address.substring(0, half)}\n${address.substring(half)}';
   }
 
   Widget _sectionLabel(String text) => Text(
