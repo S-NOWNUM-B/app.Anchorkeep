@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import 'dart:io';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:anchorkeep/app/l10n.dart';
 import 'package:anchorkeep/app/preferences.dart';
 import 'package:anchorkeep/app/theme.dart';
-import 'package:anchorkeep/core/solana/solana_config.dart';
+import 'package:anchorkeep/core/solana/chain_failure.dart';
 import 'package:anchorkeep/core/solana/vault_keypair.dart';
 import 'package:anchorkeep/core/vault/atomic_write.dart';
 import 'package:anchorkeep/core/vault/vault.dart';
@@ -38,12 +38,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _chainBusy = false;
   bool _addressCopied = false;
   String? _error;
-  String? _balance;
+  int? _lamports;
 
-  void _open(_SettingsPage page) => setState(() {
-    _page = page;
-    _error = null;
-  });
+  void _open(_SettingsPage page) {
+    setState(() {
+      _page = page;
+      _error = null;
+      _addressCopied = false;
+    });
+    if (page == _SettingsPage.devnet) unawaited(_loadBalance());
+  }
 
   void _back() => setState(() {
     _page = _SettingsPage.overview;
@@ -71,44 +75,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ),
   );
 
-  SolanaClient _client() => SolanaClient(
-    rpcUrl: SolanaConfig.rpcUrl,
-    websocketUrl: SolanaConfig.websocketUrl,
-  );
-
-  _DevnetStage _networkError(Object error) {
-    if (error is SocketException ||
-        error.toString().toLowerCase().contains('socket') ||
-        error.toString().toLowerCase().contains('connection')) {
-      return _DevnetStage.offline;
-    }
-    final message = error.toString().toLowerCase();
-    if (message.contains('429') ||
-        message.contains('rate limit') ||
-        message.contains('too many requests')) {
-      return _DevnetStage.limit;
-    }
-    return _DevnetStage.error;
-  }
-
   Future<void> _loadBalance() async {
     final session = ref.read(vaultSessionProvider);
     if (session == null || _chainBusy) return;
     setState(() => _chainBusy = true);
     try {
-      final owner = solanaOwner(session.payload);
-      final value = await _client().rpcClient.getBalance(
-        owner.toBase58(),
-        commitment: Commitment.confirmed,
-      );
+      final lamports = await ref
+          .read(devnetWalletProvider)
+          .balance(solanaOwner(session.payload));
       if (mounted) {
         setState(() {
-          _balance = '${(value.value / lamportsPerSol).toStringAsFixed(2)} SOL';
+          _lamports = lamports;
           _devnetStage = _DevnetStage.balance;
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _devnetStage = _networkError(error));
+      if (mounted) {
+        setState(
+          () => _devnetStage = switch (error) {
+            OfflineFailure() => _DevnetStage.offline,
+            RateLimitedFailure() => _DevnetStage.limit,
+            _ => _DevnetStage.error,
+          },
+        );
+      }
     } finally {
       if (mounted) setState(() => _chainBusy = false);
     }
@@ -520,6 +510,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } catch (_) {}
     final configured = owner != '—';
     final stage = _devnetStage;
+    final lamports = _lamports;
+    final funded = lamports != null && lamports > 0;
     final (icon, titleRu, titleEn, descRu, descEn) = switch (stage) {
       _DevnetStage.offline => (
         LucideIcons.wifiOff,
@@ -571,11 +563,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             (tr(context, 'Сеть', 'Network'), 'Devnet'),
             (
               tr(context, 'Адрес', 'Address'),
-              configured
-                  ? _shortAddress(owner)
-                  : tr(context, 'Не настроен', 'Not configured'),
+              configured ? owner : tr(context, 'Не настроен', 'Not configured'),
             ),
-            (tr(context, 'Баланс', 'Balance'), _balance ?? '—'),
+            (
+              tr(context, 'Баланс', 'Balance'),
+              // Заверение стоит доли тысячной SOL: два знака это скрывали
+              lamports == null
+                  ? '—'
+                  : '${(lamports / lamportsPerSol).toStringAsFixed(4)} SOL',
+            ),
           ]),
           const SizedBox(height: 14),
           if (_chainBusy) ...[
@@ -591,6 +587,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _DevnetStage.limit => 'Devnet ограничивает частоту запросов.',
                 _DevnetStage.error =>
                   'Сведения не обновились. Данные сейфа не затронуты.',
+                _ when funded =>
+                  'На кошельке есть тестовые SOL, можно заверять версии.',
                 _ => 'Чтобы заверять версии, скопируйте адрес и пополните его тестовыми SOL на faucet.solana.com.',
               },
               switch (stage) {
@@ -600,6 +598,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'Devnet limits how often requests can be made.',
                 _DevnetStage.error =>
                   'Details were not updated. Vault data was not changed.',
+                _ when funded =>
+                  'The wallet has test SOL, you can anchor versions.',
                 _ => 'To anchor versions, copy the address and add test SOL at faucet.solana.com.',
               },
             ),
@@ -644,10 +644,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
   }
-
-  String _shortAddress(String address) => address.length <= 12
-      ? address
-      : '${address.substring(0, 4)}...${address.substring(address.length - 3)}';
 
   Widget _sectionLabel(String text) => Text(
     text,
@@ -853,7 +849,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: Text(
                       rows[index].$2,
                       textAlign: TextAlign.end,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: colors.ink,

@@ -4,10 +4,13 @@ import 'dart:io';
 
 import 'package:anchorkeep/core/vault/atomic_write.dart';
 import 'package:anchorkeep/core/security/clipboard_guard.dart';
+import 'package:anchorkeep/core/solana/devnet_wallet.dart';
+import 'package:anchorkeep/core/solana/solana_config.dart';
 import 'package:anchorkeep/core/vault/vault.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:solana/solana.dart';
 
 /// Путь можно заменить в тестах, не поднимая платформенный плагин.
 final vaultPathProvider = FutureProvider<String>((ref) async {
@@ -22,6 +25,15 @@ final hasVaultProvider = FutureProvider<bool>((ref) async {
 });
 
 final vaultClipboard = ClipboardGuard(const SystemClipboard());
+
+final devnetWalletProvider = Provider<DevnetWallet>(
+  (_) => DevnetWallet.fromClient(
+    SolanaClient(
+      rpcUrl: SolanaConfig.rpcUrl,
+      websocketUrl: SolanaConfig.websocketUrl,
+    ),
+  ),
+);
 
 class VaultSessionController extends Notifier<VaultSession?> {
   VaultSession? _current;
