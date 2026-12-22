@@ -144,6 +144,40 @@ void main() {
     });
   });
 
+  group('блокировка во время смены пароля', () {
+    test('до записи → файл не перезаписан пустым сейфом', () async {
+      final (s, _) = await openVault();
+      var writes = 0;
+      final change = changeMasterPassword(
+        s,
+        oldPw,
+        newPw,
+        (b) async => writes++,
+      );
+      s.close();
+
+      await expectLater(change, throwsStateError);
+      expect(writes, 0);
+    });
+
+    test('во время записи → файл полный, новый ключ не остаётся', () async {
+      final (s, _) = await openVault();
+      final oldKey = s.vaultKey;
+      late Uint8List written;
+      await changeMasterPassword(s, oldPw, newPw, (b) async {
+        written = b;
+        s.close();
+      });
+
+      final back = await unlockVault(written, newPw);
+      expect(back.payload['entries'], [
+        {'title': 'почта'},
+      ]);
+      expect(s.vaultKey, same(oldKey));
+      expect(() => s.vaultKey.extractBytes(), throwsStateError);
+    });
+  });
+
   test('репозиторий записей продолжает работать после смены пароля', () async {
     final s = await createVault(oldPw, kdf: fast());
     final files = <Uint8List>[];

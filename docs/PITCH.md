@@ -26,7 +26,7 @@
 
 - Криптосхема: мастер-пароль → Argon2id → KEK → обёртка случайного ключа сейфа (VK) → AES-256-GCM.
 - Заголовок файла входит в AAD: подмена заголовка ломает расшифровку.
-- Solana: программа `vault_registry`, аккаунт `VaultRecord` (PDA), инструкции `initialize_vault` и `commit_version`; версия только растёт.
+- Solana: программа `vault_registry`, аккаунт `VaultRecord` (PDA), инструкции `initialize_vault`, `commit_version` и `close_vault`; версия только растёт.
 - Flutter, Android + Windows, один код.
 
 **На экране:** упрощённая схема из ARCHITECTURE: три слоя `core/crypto`, `core/vault`, `core/solana`.

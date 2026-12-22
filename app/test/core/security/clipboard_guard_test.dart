@@ -9,11 +9,17 @@ class FakeClipboard implements ClipboardPort {
   String? text;
   bool readable = true;
 
+  /// Отложенная системная очистка; `null` — не назначена.
+  Duration? wipe;
+
   @override
   Future<void> write(String t) async => text = t;
 
   @override
   Future<String?> read() async => readable ? text : null;
+
+  @override
+  Future<void> scheduleWipe(Duration? after) async => wipe = after;
 }
 
 void main() {
@@ -93,4 +99,24 @@ void main() {
     await guard.clear();
     expect(clip.text, 'новое');
   });
+
+  test(
+    'copy назначает системную очистку на случай заморозки, позже таймера',
+    () async {
+      await guard.copy('hunter2');
+      expect(clip.wipe, greaterThan(const Duration(seconds: 30)));
+    },
+  );
+
+  test(
+    'сработавший таймер отменяет системную очистку, чужой текст цел',
+    () async {
+      await guard.copy('hunter2');
+      clip.text = 'чужой текст';
+      timers.single.fire();
+      await settle();
+      expect(clip.wipe, isNull);
+      expect(clip.text, 'чужой текст');
+    },
+  );
 }

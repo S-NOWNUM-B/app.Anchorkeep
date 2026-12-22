@@ -86,6 +86,17 @@ class FakeRegistry extends VaultRegistry {
     required List<int> hash,
     required int version,
   }) => _send('commit', vaultId, hash, version);
+
+  @override
+  Future<String> closeVault({
+    required Ed25519HDKeyPair owner,
+    required List<int> vaultId,
+  }) async {
+    calls.add('close');
+    if (sendError != null) throw sendError!;
+    record = null;
+    return 'sig-close';
+  }
 }
 
 void main() {
@@ -209,6 +220,47 @@ void main() {
     );
     expect(result.status, AnchorStatus.offline);
     expect(result.signature, isNotEmpty);
+  });
+
+  group('closeVaultRecord', () {
+    test('запись есть → closeVault', () async {
+      final file = await saveVault(session);
+      final registry = FakeRegistry(record: await recordFor(file));
+      final signature = await closeVaultRecord(
+        vaultId: session.header.vaultId,
+        owner: owner,
+        registry: registry,
+      );
+      expect(signature, 'sig-close');
+      expect(registry.calls, ['fetch', 'close']);
+    });
+
+    test('записи нет → null без отправки', () async {
+      final registry = FakeRegistry();
+      final signature = await closeVaultRecord(
+        vaultId: session.header.vaultId,
+        owner: owner,
+        registry: registry,
+      );
+      expect(signature, isNull);
+      expect(registry.calls, ['fetch']);
+    });
+
+    test('таймаут при отправке → OfflineFailure', () async {
+      final file = await saveVault(session);
+      final registry = FakeRegistry(
+        record: await recordFor(file),
+        sendError: TimeoutException('rpc'),
+      );
+      await expectLater(
+        closeVaultRecord(
+          vaultId: session.header.vaultId,
+          owner: owner,
+          registry: registry,
+        ),
+        throwsA(isA<OfflineFailure>()),
+      );
+    });
   });
 
   test('не .akv → FormatException, не ChainFailure', () async {

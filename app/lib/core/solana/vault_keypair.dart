@@ -89,6 +89,11 @@ void markAnchored(Map<String, Object?> payload, int revision) {
   _sectionOf(payload)[_lastAnchored] = revision;
 }
 
+/// Запись удалена из цепочки: снять отметку, как и [markAnchored], в памяти.
+void clearAnchored(Map<String, Object?> payload) {
+  _sectionOf(payload)[_lastAnchored] = null;
+}
+
 Map<String, Object?> _sectionOf(Map<String, Object?> payload) {
   final section = payload[_section];
   if (section is! Map<String, Object?>) {

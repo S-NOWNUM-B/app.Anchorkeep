@@ -22,6 +22,7 @@ const vaultHashLength = 32;
 /// Сверяются с IDL в тестах — переименование в программе их сломает.
 const initializeVaultDiscriminator = [48, 191, 163, 44, 71, 129, 63, 164];
 const commitVersionDiscriminator = [223, 216, 39, 114, 120, 241, 138, 238];
+const closeVaultDiscriminator = [141, 103, 17, 126, 72, 75, 29, 29];
 const vaultRecordDiscriminator = [47, 1, 218, 116, 82, 70, 124, 119];
 
 /// Размер аккаунта: discriminator 8 | owner 32 | vault_id 16 | version 8 |
@@ -82,6 +83,23 @@ Future<Instruction> commitVersionInstruction({
       AccountMeta.readonly(pubKey: owner, isSigner: true),
     ],
     arguments: ByteArray([...hash, ..._u64(version)]),
+  );
+}
+
+/// `close_vault()`: удаляет запись и возвращает владельцу SOL за хранение.
+/// После неё сейф не заверен (ADR 0009).
+Future<Instruction> closeVaultInstruction({
+  required Ed25519HDPublicKey owner,
+  required List<int> vaultId,
+}) async {
+  final record = await vaultRecordAddress(owner, vaultId);
+  return AnchorInstruction.withDiscriminator(
+    programId: _programId,
+    discriminator: ByteArray(closeVaultDiscriminator),
+    accounts: [
+      AccountMeta.writeable(pubKey: record, isSigner: false),
+      AccountMeta.writeable(pubKey: owner, isSigner: true),
+    ],
   );
 }
 
@@ -173,6 +191,17 @@ class VaultRegistry {
       hash: hash,
       version: version,
     ),
+  );
+
+  /// Удаление записи сейфа из цепочки, SOL за хранение возвращается [owner].
+  /// Снимает защиту от отката до следующего заверения (ADR 0009), поэтому
+  /// вызывать только по явному подтверждению пользователя.
+  Future<String> closeVault({
+    required Ed25519HDKeyPair owner,
+    required List<int> vaultId,
+  }) async => _send(
+    owner,
+    await closeVaultInstruction(owner: owner.publicKey, vaultId: vaultId),
   );
 
   /// Запись сейфа из цепочки; `null`, если сейф ещё не заверяли.

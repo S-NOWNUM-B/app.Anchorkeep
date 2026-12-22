@@ -8,6 +8,62 @@
   },
   "instructions": [
     {
+      "name": "close_vault",
+      "docs": [
+        "Удаляет запись и возвращает владельцу SOL за её хранение. После этого",
+        "сейф не заверен, и `initialize_vault` примет любую версию (ADR 0009)."
+      ],
+      "discriminator": [
+        141,
+        103,
+        17,
+        126,
+        72,
+        75,
+        29,
+        29
+      ],
+      "accounts": [
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "record.owner",
+                "account": "VaultRecord"
+              },
+              {
+                "kind": "account",
+                "path": "record.vault_id",
+                "account": "VaultRecord"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "record"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "commit_version",
       "docs": [
         "Заверяет новую версию файла. Версия только растёт: защита от гонок",
@@ -173,12 +229,17 @@
     {
       "code": 6000,
       "name": "Unauthorized",
-      "msg": "Only the vault owner can commit a new version"
+      "msg": "Only the vault owner can change or close the record"
     },
     {
       "code": 6001,
       "name": "VersionMismatch",
       "msg": "New version must be greater than the anchored one"
+    },
+    {
+      "code": 6002,
+      "name": "VersionTooLarge",
+      "msg": "Version exceeds the maximum revision of a vault file"
     }
   ],
   "types": [
@@ -229,6 +290,15 @@
     }
   ],
   "constants": [
+    {
+      "name": "MAX_VERSION",
+      "docs": [
+        "Верхняя граница `revision` в формате `.akv` (`vault_file.dart`): файла",
+        "с большей версией не бывает, а запись с ней нельзя было бы обновить"
+      ],
+      "type": "u64",
+      "value": "9007199254740992"
+    },
     {
       "name": "VAULT_SEED",
       "type": "bytes",

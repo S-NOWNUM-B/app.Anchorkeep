@@ -18,6 +18,8 @@ import 'package:cryptography/cryptography.dart';
 /// Файл меняется (revision + 1), поэтому его нужно заново заверить в Solana.
 /// Требовать [current] даже при открытом сейфе нужно, чтобы с разблокированного
 /// телефона нельзя было сменить пароль.
+///
+/// Если сейф заблокировали до записи → [StateError], файл не меняется.
 Future<void> changeMasterPassword(
   VaultSession session,
   String current,
@@ -57,12 +59,27 @@ Future<void> changeMasterPassword(
   }
 
   try {
-    await write(await sealVaultFile(header, newKey, session.payload));
+    // Argon2id идёт секунды, за это время могла сработать автоблокировка.
+    // Ключ здесь новый, поэтому без проверки пустой payload заблокированной
+    // сессии зашифровался бы и заменил сейф
+    _ensureOpen(session);
+    final bytes = await sealVaultFile(header, newKey, session.payload);
+    _ensureOpen(session);
+    await write(bytes);
   } catch (_) {
     newKey.destroy();
     rethrow;
   }
+  if (session.isClosed) {
+    // Файл записан целиком, но сейф заблокировали во время записи
+    newKey.destroy();
+    return;
+  }
   session.vaultKey.destroy();
   session.vaultKey = newKey;
   session.header = header;
+}
+
+void _ensureOpen(VaultSession session) {
+  if (session.isClosed) throw StateError('сейф заблокирован');
 }

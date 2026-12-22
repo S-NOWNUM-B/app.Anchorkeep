@@ -27,7 +27,8 @@ class VaultShell extends ConsumerWidget {
 
     return AutoLockScope(
       timeout: timeout,
-      onLock: () => ref.read(vaultSessionProvider.notifier).lock(),
+      onLock: () =>
+          ref.read(vaultSessionProvider.notifier).lock(keepClipboard: true),
       child: Scaffold(
         backgroundColor: colors.canvas,
         body: SafeArea(

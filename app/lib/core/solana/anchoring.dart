@@ -62,3 +62,21 @@ Future<AnchorResult> anchorVaultFile({
     throw classifyChainError(error);
   }
 }
+
+/// Удаляет запись сейфа [vaultId] из цепочки и возвращает подпись
+/// транзакции; `null` — записи нет, ничего не отправлено. После удаления
+/// защиты от отката нет до нового заверения (ADR 0009). Ошибки приводятся
+/// к [ChainFailure].
+Future<String?> closeVaultRecord({
+  required Uint8List vaultId,
+  required Ed25519HDKeyPair owner,
+  required VaultRegistry registry,
+}) async {
+  try {
+    final record = await registry.fetchRecord(owner.publicKey, vaultId);
+    if (record == null) return null;
+    return await registry.closeVault(owner: owner, vaultId: vaultId);
+  } on Object catch (error) {
+    throw classifyChainError(error);
+  }
+}

@@ -91,8 +91,11 @@ JSON-конверт, бинарные поля в base64:
 **Инструкции:**
 - `initialize_vault(vault_id, hash, version)` — создаёт PDA, `version` = `revision` файла. Signer = owner, payer = owner.
 - `commit_version(new_hash, new_version)` — `require!(signer == owner)`, `require!(new_version > record.version)` (версия только растёт: защита от гонок и от заверения старого файла), затем `version = new_version`, обновить `hash` и `updated_at`.
+- `close_vault()` — удаляет PDA и возвращает ренту владельцу. Signer = owner. Снимает защиту от отката до следующего заверения (ADR 0009).
 
-**Ошибки:** `Unauthorized`, `VersionMismatch`.
+`version` в обеих инструкциях не больше 2^53 — предел `revision` в формате `.akv`.
+
+**Ошибки:** `Unauthorized`, `VersionMismatch`, `VersionTooLarge`.
 
 Версии Anchor/Solana CLI — взять актуальные stable на момент старта и зафиксировать в `program/Anchor.toml` + ADR. Сборка программы — на Linux/macOS или WSL.
 

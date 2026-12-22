@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import 'dart:io';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:anchorkeep/app/l10n.dart';
 import 'package:anchorkeep/app/preferences.dart';
 import 'package:anchorkeep/app/theme.dart';
-import 'package:anchorkeep/core/solana/solana_config.dart';
+import 'package:anchorkeep/core/solana/chain_failure.dart';
 import 'package:anchorkeep/core/solana/vault_keypair.dart';
 import 'package:anchorkeep/core/vault/atomic_write.dart';
 import 'package:anchorkeep/core/vault/vault.dart';
@@ -14,6 +14,7 @@ import 'package:anchorkeep/features/vault/change_password_dialog.dart';
 import 'package:anchorkeep/shared/settings_illustration.dart';
 import 'package:anchorkeep/shared/status_label.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
@@ -21,7 +22,7 @@ import 'package:solana/solana.dart';
 
 enum _SettingsPage { overview, appearance, autoLock, lock, devnet }
 
-enum _DevnetStage { account, balance, pending, success, offline, limit, error }
+enum _DevnetStage { account, balance, offline, limit, error }
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -35,13 +36,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   _DevnetStage _devnetStage = _DevnetStage.account;
   bool _saving = false;
   bool _chainBusy = false;
+  bool _addressCopied = false;
   String? _error;
-  String? _balance;
+  int? _lamports;
 
-  void _open(_SettingsPage page) => setState(() {
-    _page = page;
-    _error = null;
-  });
+  void _open(_SettingsPage page) {
+    setState(() {
+      _page = page;
+      _error = null;
+      _addressCopied = false;
+    });
+    if (page == _SettingsPage.devnet) unawaited(_loadBalance());
+  }
 
   void _back() => setState(() {
     _page = _SettingsPage.overview;
@@ -69,79 +75,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ),
   );
 
-  SolanaClient _client() => SolanaClient(
-    rpcUrl: SolanaConfig.rpcUrl,
-    websocketUrl: SolanaConfig.websocketUrl,
-  );
-
-  _DevnetStage _networkError(Object error) {
-    if (error is SocketException ||
-        error.toString().toLowerCase().contains('socket') ||
-        error.toString().toLowerCase().contains('connection')) {
-      return _DevnetStage.offline;
-    }
-    final message = error.toString().toLowerCase();
-    if (message.contains('429') ||
-        message.contains('rate limit') ||
-        message.contains('too many requests')) {
-      return _DevnetStage.limit;
-    }
-    return _DevnetStage.error;
-  }
-
   Future<void> _loadBalance() async {
     final session = ref.read(vaultSessionProvider);
     if (session == null || _chainBusy) return;
     setState(() => _chainBusy = true);
     try {
-      final owner = solanaOwner(session.payload);
-      final value = await _client().rpcClient.getBalance(
-        owner.toBase58(),
-        commitment: Commitment.confirmed,
-      );
+      final lamports = await ref
+          .read(devnetWalletProvider)
+          .balance(solanaOwner(session.payload));
       if (mounted) {
         setState(() {
-          _balance = '${(value.value / lamportsPerSol).toStringAsFixed(2)} SOL';
+          _lamports = lamports;
           _devnetStage = _DevnetStage.balance;
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _devnetStage = _networkError(error));
+      if (mounted) {
+        setState(
+          () => _devnetStage = switch (error) {
+            OfflineFailure() => _DevnetStage.offline,
+            RateLimitedFailure() => _DevnetStage.limit,
+            _ => _DevnetStage.error,
+          },
+        );
+      }
     } finally {
       if (mounted) setState(() => _chainBusy = false);
     }
   }
 
-  Future<void> _airdrop() async {
-    final session = ref.read(vaultSessionProvider);
-    if (session == null || _chainBusy) return;
-    setState(() {
-      _chainBusy = true;
-      _devnetStage = _DevnetStage.pending;
-    });
-    try {
-      final owner = solanaOwner(session.payload);
-      final client = _client();
-      await client.requestAirdrop(
-        address: owner,
-        lamports: lamportsPerSol ~/ 10,
-        commitment: Commitment.confirmed,
-      );
-      final value = await client.rpcClient.getBalance(
-        owner.toBase58(),
-        commitment: Commitment.confirmed,
-      );
-      if (mounted) {
-        setState(() {
-          _balance = '${(value.value / lamportsPerSol).toStringAsFixed(2)} SOL';
-          _devnetStage = _DevnetStage.success;
-        });
-      }
-    } catch (error) {
-      if (mounted) setState(() => _devnetStage = _networkError(error));
-    } finally {
-      if (mounted) setState(() => _chainBusy = false);
-    }
+  /// Адрес публичный, поэтому автоочистка [vaultClipboard] ему не нужна.
+  Future<void> _copyAddress(String address) async {
+    await Clipboard.setData(ClipboardData(text: address));
+    if (mounted) setState(() => _addressCopied = true);
   }
 
   Future<void> _autoLock(int minutes) async {
@@ -544,21 +510,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } catch (_) {}
     final configured = owner != '—';
     final stage = _devnetStage;
+    final lamports = _lamports;
+    final funded = lamports != null && lamports > 0;
     final (icon, titleRu, titleEn, descRu, descEn) = switch (stage) {
-      _DevnetStage.pending => (
-        LucideIcons.loaderCircle,
-        'Запрашиваем Devnet-SOL',
-        'Requesting Devnet SOL',
-        'Ожидаем ответ тестовой сети.',
-        'Waiting for the test network.',
-      ),
-      _DevnetStage.success => (
-        LucideIcons.circleCheck,
-        'Devnet-SOL получены',
-        'Devnet SOL received',
-        'Тестовый баланс обновлён.',
-        'Test balance updated.',
-      ),
       _DevnetStage.offline => (
         LucideIcons.wifiOff,
         'Нет соединения',
@@ -570,8 +524,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         LucideIcons.clock3,
         'Лимит Devnet',
         'Devnet limit',
-        'Запросите тестовые SOL позже.',
-        'Request test SOL later.',
+        'Повторите запрос позже.',
+        'Try again later.',
       ),
       _DevnetStage.error => (
         LucideIcons.triangleAlert,
@@ -610,13 +564,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             (
               tr(context, 'Адрес', 'Address'),
               configured
-                  ? _shortAddress(owner)
+                  ? _twoLines(owner)
                   : tr(context, 'Не настроен', 'Not configured'),
             ),
-            (tr(context, 'Баланс', 'Balance'), _balance ?? '—'),
+            (
+              tr(context, 'Баланс', 'Balance'),
+              // Заверение стоит доли тысячной SOL: два знака это скрывали
+              lamports == null
+                  ? '—'
+                  : '${(lamports / lamportsPerSol).toStringAsFixed(4)} SOL',
+            ),
           ]),
           const SizedBox(height: 14),
-          if (stage == _DevnetStage.pending) ...[
+          if (_chainBusy) ...[
             LinearProgressIndicator(color: VaultColors.of(context).gold),
             const SizedBox(height: 14),
           ],
@@ -624,65 +584,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             tr(
               context,
               switch (stage) {
-                _DevnetStage.pending =>
-                  'Запрос тестовых SOL может занять некоторое время.',
-                _DevnetStage.success =>
-                  'Тестовые SOL зачислены на Devnet-адрес.',
                 _DevnetStage.offline =>
                   'Операции с Solana требуют подключения к интернету.',
-                _DevnetStage.limit =>
-                  'Devnet ограничивает частоту запросов тестовых SOL.',
+                _DevnetStage.limit => 'Devnet ограничивает частоту запросов.',
                 _DevnetStage.error =>
                   'Сведения не обновились. Данные сейфа не затронуты.',
-                _ => 'Для проверки нужен доступный Devnet-адрес и баланс SOL.',
+                _ when funded =>
+                  'На кошельке есть тестовые SOL, можно заверять версии.',
+                _ => 'Чтобы заверять версии, скопируйте адрес и пополните его тестовыми SOL на faucet.solana.com.',
               },
               switch (stage) {
-                _DevnetStage.pending =>
-                  'Requesting test SOL may take a moment.',
-                _DevnetStage.success =>
-                  'Test SOL was added to your Devnet address.',
                 _DevnetStage.offline =>
                   'Solana operations require an internet connection.',
                 _DevnetStage.limit =>
-                  'Devnet limits how often test SOL can be requested.',
+                  'Devnet limits how often requests can be made.',
                 _DevnetStage.error =>
                   'Details were not updated. Vault data was not changed.',
-                _ => 'Verification needs a Devnet address with SOL balance.',
+                _ when funded =>
+                  'The wallet has test SOL, you can anchor versions.',
+                _ => 'To anchor versions, copy the address and add test SOL at faucet.solana.com.',
               },
             ),
-            stage == _DevnetStage.success
-                ? LucideIcons.circleCheck
-                : stage == _DevnetStage.offline
+            stage == _DevnetStage.offline
                 ? LucideIcons.wifiOff
                 : LucideIcons.info,
-            success: stage == _DevnetStage.success,
             warning: stage == _DevnetStage.limit || stage == _DevnetStage.error,
           ),
           const SizedBox(height: 15),
-          if (stage == _DevnetStage.success)
-            FilledButton(
-              onPressed: _back,
-              child: Text(tr(context, 'Готово', 'Done')),
-            )
-          else if (stage == _DevnetStage.balance) ...[
-            FilledButton.icon(
-              onPressed: _chainBusy ? null : _airdrop,
-              icon: const Icon(LucideIcons.sparkles, size: 17),
-              label: Text(
-                tr(context, 'Запросить Devnet-SOL', 'Request Devnet SOL'),
-              ),
+          FilledButton.icon(
+            onPressed: _chainBusy || !configured ? null : _loadBalance,
+            icon: const Icon(LucideIcons.refreshCw, size: 17),
+            label: Text(tr(context, 'Обновить сведения', 'Refresh details')),
+          ),
+          const SizedBox(height: 9),
+          OutlinedButton.icon(
+            onPressed: configured ? () => _copyAddress(owner) : null,
+            icon: Icon(
+              _addressCopied ? LucideIcons.check : LucideIcons.copy,
+              size: 17,
             ),
-            const SizedBox(height: 9),
-            OutlinedButton(
-              onPressed: _chainBusy ? null : _loadBalance,
-              child: Text(tr(context, 'Обновить баланс', 'Refresh balance')),
+            label: Text(
+              _addressCopied
+                  ? tr(context, 'Адрес скопирован', 'Address copied')
+                  : tr(context, 'Скопировать адрес', 'Copy address'),
             ),
-          ] else if (stage != _DevnetStage.pending)
-            FilledButton.icon(
-              onPressed: _chainBusy || !configured ? null : _loadBalance,
-              icon: const Icon(LucideIcons.refreshCw, size: 17),
-              label: Text(tr(context, 'Обновить сведения', 'Refresh details')),
-            ),
+          ),
           const SizedBox(height: 17),
           Text(
             tr(
@@ -701,9 +647,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  String _shortAddress(String address) => address.length <= 12
-      ? address
-      : '${address.substring(0, 4)}...${address.substring(address.length - 3)}';
+  /// Адрес длиннее строки: делим пополам, иначе на второй строке остаётся
+  /// хвост из нескольких букв.
+  String _twoLines(String address) {
+    final half = address.length ~/ 2;
+    return '${address.substring(0, half)}\n${address.substring(half)}';
+  }
 
   Widget _sectionLabel(String text) => Text(
     text,
@@ -858,18 +807,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _notice(
-    String message,
-    IconData icon, {
-    bool warning = false,
-    bool success = false,
-  }) {
+  Widget _notice(String message, IconData icon, {bool warning = false}) {
     final colors = VaultColors.of(context);
-    final accent = success
-        ? colors.success
-        : warning
-        ? colors.warning
-        : colors.gold;
+    final accent = warning ? colors.warning : colors.gold;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(13),
@@ -918,7 +858,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: Text(
                       rows[index].$2,
                       textAlign: TextAlign.end,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: colors.ink,

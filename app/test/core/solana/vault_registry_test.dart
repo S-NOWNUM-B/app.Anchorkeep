@@ -58,6 +58,10 @@ void main() {
         commitVersionDiscriminator,
       );
       expect(
+        await computeDiscriminator('global', 'close_vault'),
+        closeVaultDiscriminator,
+      );
+      expect(
         await computeDiscriminator('account', 'VaultRecord'),
         vaultRecordDiscriminator,
       );
@@ -72,6 +76,10 @@ void main() {
       expect(
         idlDiscriminator(idl, 'instructions', 'commit_version'),
         commitVersionDiscriminator,
+      );
+      expect(
+        idlDiscriminator(idl, 'instructions', 'close_vault'),
+        closeVaultDiscriminator,
       );
       expect(
         idlDiscriminator(idl, 'accounts', 'VaultRecord'),
@@ -132,6 +140,19 @@ void main() {
     expect(
       ix.accounts.map((AccountMeta a) => (a.pubKey, a.isWriteable, a.isSigner)),
       [(pda, true, false), (owner, false, true)],
+    );
+  });
+
+  test('close_vault: данные и аккаунты как в IDL', () async {
+    final ix = await closeVaultInstruction(owner: owner, vaultId: vaultId);
+
+    expect(ix.programId.toBase58(), SolanaConfig.programId);
+    expect(ix.data.toList(), closeVaultDiscriminator);
+
+    final pda = await vaultRecordAddress(owner, vaultId);
+    expect(
+      ix.accounts.map((AccountMeta a) => (a.pubKey, a.isWriteable, a.isSigner)),
+      [(pda, true, false), (owner, true, true)],
     );
   });
 

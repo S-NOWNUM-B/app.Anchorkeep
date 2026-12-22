@@ -17,11 +17,17 @@ class VaultSession {
   SecretKey vaultKey;
   final Map<String, Object?> payload;
 
+  bool _closed = false;
+
+  /// Сейф заблокирован: payload уже пуст, сохранять его нельзя.
+  bool get isClosed => _closed;
+
   /// Блокировка: стираем payload и уничтожаем ключ сейфа. После этого
   /// сессия непригодна — для работы нужен новый `unlockVault`. Повторный
   /// вызов безопасен. Dart не гарантирует обнуление всей памяти, но
   /// минимизируем время жизни секретов.
   void close() {
+    _closed = true;
     payload.clear();
     vaultKey.destroy();
   }
@@ -34,12 +40,17 @@ Future<VaultSession> createVault(String password, {KdfParams? kdf}) async {
   final vaultId = randomBytes(16);
   final vaultKey = SecretKey(randomBytes(32));
   final kek = await deriveKek(password, params);
-  final header = VaultHeader(
-    vaultId: vaultId,
-    revision: 0,
-    kdf: params,
-    wrappedKey: await wrapVaultKey(kek, vaultKey, vaultId),
-  );
+  final VaultHeader header;
+  try {
+    header = VaultHeader(
+      vaultId: vaultId,
+      revision: 0,
+      kdf: params,
+      wrappedKey: await wrapVaultKey(kek, vaultKey, vaultId),
+    );
+  } finally {
+    kek.destroy();
+  }
   return VaultSession(header, vaultKey, {
     'entries': <Object?>[],
     'settings': {'autoLockMinutes': 5},
